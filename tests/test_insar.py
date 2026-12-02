@@ -12,156 +12,163 @@
 # See the License for the specific language governing permissions and
 # limitations under the License.
 
+"""Exercise the generated extension against its supported STAC objects.
+
+Run with pytest from the project root. The local source is loaded explicitly
+so an extension bundled with PySTAC cannot mask the generated implementation.
+These tests exercise accessor semantics, not full schema conformance.
+"""
+
 from __future__ import annotations
 
-from datetime import datetime
-from typing import Any, TypeAlias, cast
+import importlib.util
+import sys
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import TYPE_CHECKING
 
 import pytest
 
 import pystac
-from pystac.extensions.insar import (
-    GEOC_DEM_PROP,
-    HOA_PROP,
-    PERP_BASELINE_PROP,
-    PROC_DEM_PROP,
-    REF_DT_PROP,
-    SEC_DT_PROP,
-    TEMP_BASELINE_PROP,
-    InsarExtension,
+
+if TYPE_CHECKING:
+    from types import ModuleType
+
+
+@pytest.fixture(scope="module")
+def generated() -> ModuleType:
+    """Load this project's extension without requiring package installation."""
+    path = Path(__file__).resolve().parents[1] / "src/pystac/extensions/insar.py"
+    spec = importlib.util.spec_from_file_location("_generated_insar", path)
+    if spec is None or spec.loader is None:
+        raise ImportError(f"Cannot load generated extension: {path}")
+    module = importlib.util.module_from_spec(spec)
+    sys.modules[spec.name] = module
+    spec.loader.exec_module(module)
+    return module
+
+
+@pytest.mark.parametrize(
+    "name,key",
+    [
+        ("atmospheric_correction", "insar:atmospheric_correction"),
+        ("geocoding_dem", "insar:geocoding_dem"),
+        ("height_of_ambiguity", "insar:height_of_ambiguity"),
+        ("perpendicular_baseline", "insar:perpendicular_baseline"),
+        ("processing_dem", "insar:processing_dem"),
+        ("reference_datetime", "insar:reference_datetime"),
+        ("secondary_datetime", "insar:secondary_datetime"),
+        ("super_reference_datetime", "insar:super_reference_datetime"),
+        ("temporal_baseline", "insar:temporal_baseline"),
+    ],
 )
-
-TemporalIntervals: TypeAlias = list[list[datetime | None]]
-
-
-def _dt(s: str) -> datetime:
-    # Accept RFC3339 "Z" and return tz-aware datetime
-    return datetime.fromisoformat(s.replace("Z", "+00:00"))
-
-
-def make_item() -> pystac.Item:
-    return pystac.Item(
-        id="test",
-        geometry=None,
-        bbox=None,
-        datetime=_dt("2020-01-01T00:00:00Z"),
-        properties={},
-        start_datetime=None,
-        end_datetime=None,
+def test_item_field_lifecycle(generated: ModuleType, name: str, key: str) -> None:
+    """Check registration, explicit nulls, and removal on a item."""
+    owner = pystac.Item("test", None, None, datetime(2026, 1, 1, tzinfo=UTC), {})
+    obj = owner
+    extension = generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert "https://stac-extensions.github.io/insar/v1.1.0/schema.json" in owner.stac_extensions
+    generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert (
+        owner.stac_extensions.count("https://stac-extensions.github.io/insar/v1.1.0/schema.json")
+        == 1
     )
+    assert getattr(extension, name) is None
+    extension.set_null(name)
+    assert key in extension.properties
+    assert extension.properties[key] is None
+    assert getattr(extension, name) is None
+    setattr(extension, name, None)
+    assert key not in extension.properties
+    extension.set_null(name)
+    extension.clear(name)
+    assert key not in extension.properties
+    with pytest.raises(TypeError):
+        extension.apply(**{"not:a:generated:field": "invalid"})
 
 
-def make_collection() -> pystac.Collection:
-    temporal_intervals: TemporalIntervals = [[None, None]]
-    return pystac.Collection(
-        id="c",
-        description="d",
-        extent=pystac.Extent(
-            pystac.SpatialExtent([[-180.0, -90.0, 180.0, 90.0]]),
-            pystac.TemporalExtent(temporal_intervals),
+@pytest.mark.parametrize(
+    "name,key",
+    [
+        ("atmospheric_correction", "insar:atmospheric_correction"),
+        ("geocoding_dem", "insar:geocoding_dem"),
+        ("height_of_ambiguity", "insar:height_of_ambiguity"),
+        ("perpendicular_baseline", "insar:perpendicular_baseline"),
+        ("processing_dem", "insar:processing_dem"),
+        ("reference_datetime", "insar:reference_datetime"),
+        ("secondary_datetime", "insar:secondary_datetime"),
+        ("super_reference_datetime", "insar:super_reference_datetime"),
+        ("temporal_baseline", "insar:temporal_baseline"),
+    ],
+)
+def test_asset_field_lifecycle(generated: ModuleType, name: str, key: str) -> None:
+    """Check registration, explicit nulls, and removal on a asset."""
+    owner = pystac.Item("test", None, None, datetime(2026, 1, 1, tzinfo=UTC), {})
+    obj = pystac.Asset("https://example.org/data.tif")
+    owner.add_asset("data", obj)
+    extension = generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert "https://stac-extensions.github.io/insar/v1.1.0/schema.json" in owner.stac_extensions
+    generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert (
+        owner.stac_extensions.count("https://stac-extensions.github.io/insar/v1.1.0/schema.json")
+        == 1
+    )
+    assert getattr(extension, name) is None
+    extension.set_null(name)
+    assert key in extension.properties
+    assert extension.properties[key] is None
+    assert getattr(extension, name) is None
+    setattr(extension, name, None)
+    assert key not in extension.properties
+    extension.set_null(name)
+    extension.clear(name)
+    assert key not in extension.properties
+    with pytest.raises(TypeError):
+        extension.apply(**{"not:a:generated:field": "invalid"})
+
+
+@pytest.mark.parametrize(
+    "name,key",
+    [
+        ("atmospheric_correction", "insar:atmospheric_correction"),
+        ("geocoding_dem", "insar:geocoding_dem"),
+        ("height_of_ambiguity", "insar:height_of_ambiguity"),
+        ("perpendicular_baseline", "insar:perpendicular_baseline"),
+        ("processing_dem", "insar:processing_dem"),
+        ("reference_datetime", "insar:reference_datetime"),
+        ("secondary_datetime", "insar:secondary_datetime"),
+        ("super_reference_datetime", "insar:super_reference_datetime"),
+        ("temporal_baseline", "insar:temporal_baseline"),
+    ],
+)
+def test_item_asset_field_lifecycle(generated: ModuleType, name: str, key: str) -> None:
+    """Check registration, explicit nulls, and removal on a item_asset."""
+    owner = pystac.Collection(
+        "test",
+        "Generated extension test",
+        pystac.Extent(
+            pystac.SpatialExtent([-180, -90, 180, 90]),
+            pystac.TemporalExtent([[datetime(2026, 1, 1, tzinfo=UTC), None]]),
         ),
-        license="proprietary",
     )
-
-
-def test_item_ext_adds_extension_when_requested() -> None:
-    item = make_item()
-    assert InsarExtension.get_schema_uri() not in item.stac_extensions
-
-    ext = InsarExtension.ext(item, add_if_missing=True)
-    assert InsarExtension.get_schema_uri() in item.stac_extensions
-    assert ext.perpendicular_baseline is None
-
-
-def test_item_apply_roundtrip_and_serialization() -> None:
-    item = make_item()
-    ext = InsarExtension.ext(item, add_if_missing=True)
-
-    ref = _dt("2023-02-01T00:00:00Z")
-    sec = _dt("2023-02-28T23:59:59Z")
-    perpendicular_baseline = 123.4
-    temporal_baseline = 12
-    height_of_ambiguity = 42
-
-    ext.apply(
-        perpendicular_baseline=perpendicular_baseline,
-        temporal_baseline=temporal_baseline,
-        height_of_ambiguity=height_of_ambiguity,
-        reference_datetime=ref,
-        secondary_datetime=sec,
-        processing_dem="s3://bucket/dem1.tif",
-        geocoding_dem="s3://bucket/dem2.tif",
+    obj = pystac.ItemAssetDefinition({"title": "Data"})
+    obj.set_owner(owner)
+    extension = generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert "https://stac-extensions.github.io/insar/v1.1.0/schema.json" in owner.stac_extensions
+    generated.InterferometryExtension.ext(obj, add_if_missing=True)
+    assert (
+        owner.stac_extensions.count("https://stac-extensions.github.io/insar/v1.1.0/schema.json")
+        == 1
     )
-
-    assert item.properties[PERP_BASELINE_PROP] == perpendicular_baseline
-    assert item.properties[TEMP_BASELINE_PROP] == temporal_baseline
-    assert item.properties[HOA_PROP] == height_of_ambiguity
-    assert item.properties[REF_DT_PROP].endswith("Z")
-    assert item.properties[SEC_DT_PROP].endswith("Z")
-    assert item.properties[PROC_DEM_PROP] == "s3://bucket/dem1.tif"
-    assert item.properties[GEOC_DEM_PROP] == "s3://bucket/dem2.tif"
-
-    # getters
-    assert ext.perpendicular_baseline == perpendicular_baseline
-    assert ext.temporal_baseline == temporal_baseline
-    assert ext.height_of_ambiguity == height_of_ambiguity
-    assert ext.reference_datetime == ref
-    assert ext.secondary_datetime == sec
-    assert ext.processing_dem == "s3://bucket/dem1.tif"
-    assert ext.geocoding_dem == "s3://bucket/dem2.tif"
-
-    # pop_if_none behavior
-    ext.processing_dem = None
-    assert PROC_DEM_PROP not in item.properties
-
-
-def test_validations_raise_value_error() -> None:
-    item = make_item()
-    ext = InsarExtension.ext(item, add_if_missing=True)
-
-    with pytest.raises(ValueError):
-        ext.perpendicular_baseline = True  # bool is not a number
-
-    with pytest.raises(ValueError):
-        ext.processing_dem = 123  # type: ignore[assignment]
-
-
-def test_asset_ext_adds_extension_to_owner() -> None:
-    item = make_item()
-    asset = pystac.Asset(href="s3://bucket/a.tif")
-    item.add_asset("data", asset)
-
-    assert InsarExtension.get_schema_uri() not in item.stac_extensions
-    aext = InsarExtension.ext(asset, add_if_missing=True)
-    assert InsarExtension.get_schema_uri() in item.stac_extensions
-
-    temporal_baseline = 3
-    aext.temporal_baseline = temporal_baseline
-    assert asset.extra_fields[TEMP_BASELINE_PROP] == temporal_baseline
-
-
-def test_collection_ext_is_not_supported() -> None:
-    col = make_collection()
-    with pytest.raises(pystac.ExtensionTypeError):
-        InsarExtension.ext(cast("Any", col))
-
-
-def test_collection_summaries_singleton_storage_and_removal() -> None:
-    col = make_collection()
-    sext = InsarExtension.summaries(col, add_if_missing=True)
-
-    ref = _dt("2023-02-01T00:00:00Z")
-    sext.apply(reference_datetime=ref, processing_dem="demA", geocoding_dem="demB")
-
-    # Stored as singleton lists
-    assert col.summaries.lists[REF_DT_PROP] == ["2023-02-01T00:00:00Z"]
-    assert col.summaries.lists[PROC_DEM_PROP] == ["demA"]
-    assert col.summaries.lists[GEOC_DEM_PROP] == ["demB"]
-
-    assert sext.reference_datetime == ref
-    assert sext.processing_dem == "demA"
-    assert sext.geocoding_dem == "demB"
-
-    # Removal
-    sext.processing_dem = None
-    assert PROC_DEM_PROP not in col.summaries.lists
+    assert getattr(extension, name) is None
+    extension.set_null(name)
+    assert key in extension.properties
+    assert extension.properties[key] is None
+    assert getattr(extension, name) is None
+    setattr(extension, name, None)
+    assert key not in extension.properties
+    extension.set_null(name)
+    extension.clear(name)
+    assert key not in extension.properties
+    with pytest.raises(TypeError):
+        extension.apply(**{"not:a:generated:field": "invalid"})

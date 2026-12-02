@@ -16,392 +16,333 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar, Generic, Literal, TypeVar, cast
+from typing import (
+    Any,
+    Generic,
+    TypeVar,
+    cast,
+)
 
 from pystac.extensions.base import (
     ExtensionManagementMixin,
     PropertiesExtension,
     SummariesExtension,
 )
-from pystac.extensions.hooks import ExtensionHooks
-from pystac.utils import datetime_to_str, map_opt, str_to_datetime
 
 import pystac
 
-if TYPE_CHECKING:
-    from datetime import datetime
-
-SCHEMA_URI: str = "https://stac-extensions.github.io/insar/v1.0.0/schema.json"
-
-PREFIX: str = "insar:"
-PERP_BASELINE_PROP: str = PREFIX + "perpendicular_baseline"
-TEMP_BASELINE_PROP: str = PREFIX + "temporal_baseline"
-HOA_PROP: str = PREFIX + "height_of_ambiguity"
-REF_DT_PROP: str = PREFIX + "reference_datetime"
-SEC_DT_PROP: str = PREFIX + "secondary_datetime"
-PROC_DEM_PROP: str = PREFIX + "processing_dem"
-GEOC_DEM_PROP: str = PREFIX + "geocoding_dem"
-
-T = TypeVar("T", pystac.Item, pystac.Asset, pystac.ItemAssetDefinition)
-
-
-def _validated_number(v: float | int | None, field: str) -> float | None:
-    """Validate and normalize a numeric InSAR property value."""
-    if v is None:
-        return None
-    if isinstance(v, bool) or not isinstance(v, (int, float)):
-        raise ValueError(f"Invalid {field}: expected a number, got {type(v).__name__}")
-    return float(v)
-
-
-def _validated_str(v: str | None, field: str) -> str | None:
-    """Validate a string-valued InSAR property."""
-    if v is None:
-        return None
-    if not isinstance(v, str):
-        raise ValueError(f"Invalid {field}: expected a string, got {type(v).__name__}")
-    return v
+SCHEMA_URI = "https://stac-extensions.github.io/insar/v1.1.0/schema.json"
+FIELD_TARGETS = {
+    "insar:atmospheric_correction": ["asset", "item", "item_asset"],
+    "insar:geocoding_dem": ["asset", "item", "item_asset", "summary"],
+    "insar:height_of_ambiguity": ["asset", "item", "item_asset"],
+    "insar:perpendicular_baseline": ["asset", "item", "item_asset"],
+    "insar:processing_dem": ["asset", "item", "item_asset", "summary"],
+    "insar:reference_datetime": ["asset", "item", "item_asset", "summary"],
+    "insar:secondary_datetime": ["asset", "item", "item_asset"],
+    "insar:super_reference_datetime": ["asset", "item", "item_asset", "summary"],
+    "insar:temporal_baseline": ["asset", "item", "item_asset"],
+}
+FIELD_NAMES = {
+    "atmospheric_correction": "insar:atmospheric_correction",
+    "geocoding_dem": "insar:geocoding_dem",
+    "height_of_ambiguity": "insar:height_of_ambiguity",
+    "perpendicular_baseline": "insar:perpendicular_baseline",
+    "processing_dem": "insar:processing_dem",
+    "reference_datetime": "insar:reference_datetime",
+    "secondary_datetime": "insar:secondary_datetime",
+    "super_reference_datetime": "insar:super_reference_datetime",
+    "temporal_baseline": "insar:temporal_baseline",
+}
+TARGETS = ["asset", "item", "item_asset", "summary"]
+T = TypeVar("T", bound="pystac.Item | pystac.Asset | pystac.ItemAssetDefinition")
 
 
-class InsarExtension(
-    Generic[T],
+def _target_for(obj: object) -> str:
+    """Identify supported STAC targets, checking Collection before its Catalog base."""
+    target_types = (
+        (pystac.Collection, "collection"),
+        (pystac.Catalog, "catalog"),
+        (pystac.Item, "item"),
+        (pystac.Asset, "asset"),
+        (pystac.ItemAssetDefinition, "item_asset"),
+        (pystac.Link, "link"),
+    )
+    for object_type, target in target_types:
+        if isinstance(obj, object_type):
+            if target not in TARGETS:
+                break
+            return target
+    raise pystac.ExtensionTypeError(f"Unsupported extension target: {type(obj).__name__}")
+
+
+def _encode(value: Any) -> Any:
+    """Convert generated objects at any depth into plain JSON containers."""
+    if isinstance(value, dict):
+        return {key: _encode(child) for key, child in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_encode(child) for child in value]
+    return value
+
+
+class InterferometryExtension(
     PropertiesExtension,
-    ExtensionManagementMixin[pystac.Item | pystac.Collection],
+    ExtensionManagementMixin[pystac.Item | pystac.Collection | pystac.Catalog],
+    Generic[T],
 ):
-    """
-    Item/Asset/ItemAssetDefinition InSAR properties.
-    For Collection-level support, use InsarExtension.summaries(collection, ...).
+    """Typed property wrapper; use ext() to check/register the extension.
+
+    Setters preserve JSON representations, including date/time strings and nested
+    dictionaries. None removes a property; set_null() explicitly writes JSON null.
+    Validate the owning STAC object to enforce full schema constraints.
     """
 
-    name: Literal["insar"] = "insar"
+    def __init__(self, obj: T, target: str) -> None:
+        """Bind a schema-supported STAC object's metadata for live updates."""
+        self.obj: T = obj
+        self._target = target
+        self.additional_read_properties: list[dict[str, Any]] | None = None
+        if isinstance(obj, (pystac.Item, pystac.ItemAssetDefinition)):
+            self.properties = obj.properties
+        else:
+            self.properties = obj.extra_fields
+        if isinstance(obj, pystac.Asset) and isinstance(obj.owner, pystac.Item):
+            self.additional_read_properties = [obj.owner.properties]
 
     @classmethod
     def get_schema_uri(cls) -> str:
-        """Return the published schema URI for this extension."""
+        """The canonical schema identifier used for extension registration."""
         return SCHEMA_URI
 
     @classmethod
-    def ext(cls, obj: T, add_if_missing: bool = False) -> InsarExtension[T]:
-        """
-        Extend an Item, Asset, or ItemAssetDefinition with InSAR properties.
+    def has_extension(cls, obj: pystac.STACObject) -> bool:
+        """Check this exact schema version; migrations are not generated."""
+        return SCHEMA_URI in (obj.stac_extensions or [])
 
-        Applies to:
-          - Item (properties)
-          - Asset (extra_fields), including Item and Collection assets
-          - ItemAssetDefinition (collection.item_assets[*].properties)
-        """
-        if isinstance(obj, pystac.Item):
+    @classmethod
+    def ext(cls, obj: T, add_if_missing: bool = False) -> InterferometryExtension[T]:
+        """Wrap a schema-supported object and optionally register its extension."""
+        target = _target_for(obj)
+        if isinstance(obj, (pystac.Asset, pystac.ItemAssetDefinition, pystac.Link)):
+            cls.ensure_owner_has_extension(obj, add_if_missing)
+        else:
             cls.ensure_has_extension(obj, add_if_missing)
-            return cast("InsarExtension[T]", ItemInsarExtension(obj))
-        if isinstance(obj, pystac.Asset):
-            cls.ensure_owner_has_extension(obj, add_if_missing)
-            return cast("InsarExtension[T]", AssetInsarExtension(obj))
-        if isinstance(obj, pystac.ItemAssetDefinition):
-            cls.ensure_owner_has_extension(obj, add_if_missing)
-            return cast("InsarExtension[T]", ItemAssetsInsarExtension(obj))
-        if isinstance(obj, pystac.Collection):
-            raise pystac.ExtensionTypeError(
-                "InSAR extension does not apply to type 'Collection'. "
-                "Hint: Did you mean to use `InsarExtension.summaries` instead?"
-            )
-        raise pystac.ExtensionTypeError(cls._ext_error_message(obj))
+        return cls(obj, target)
+
+    def _check_field(self, key: str) -> None:
+        if self._target not in FIELD_TARGETS[key]:
+            raise pystac.ExtensionTypeError(f"{key} does not apply to {self._target}")
+
+    def clear(self, name: str) -> None:
+        """Remove a field using its generated Python attribute name."""
+        key = FIELD_NAMES[name]
+        self._check_field(key)
+        self.properties.pop(key, None)
+
+    def set_null(self, name: str) -> None:
+        """Write explicit JSON null; schema validation checks whether it is permitted."""
+        key = FIELD_NAMES[name]
+        self._check_field(key)
+        self._set_property(key, None, pop_if_none=False)
+
+    def apply(self, **values: Any) -> None:
+        """Update only supplied fields; omitted fields are preserved.
+
+        Keys are generated Python attribute names. Unknown or inapplicable fields
+        are rejected before mutation. Validate the STAC object to check values afterwards.
+        """
+        for name in values:
+            if name not in FIELD_NAMES:
+                raise TypeError(f"Unknown extension field: {name}")
+            self._check_field(FIELD_NAMES[name])
+        for name, value in values.items():
+            setattr(self, name, value)
+
+    @property
+    def atmospheric_correction(self) -> str | None:
+        "insar:atmospheric_correction"
+        self._check_field("insar:atmospheric_correction")
+        if "insar:atmospheric_correction" in self.properties:
+            return cast("str | None", self.properties["insar:atmospheric_correction"])
+        return cast("str | None", self._get_property("insar:atmospheric_correction", object))
+
+    @atmospheric_correction.setter
+    def atmospheric_correction(self, value: str | None) -> None:
+        self._check_field("insar:atmospheric_correction")
+        self._set_property("insar:atmospheric_correction", _encode(value))
+
+    @property
+    def geocoding_dem(self) -> str | None:
+        "insar:geocoding_dem"
+        self._check_field("insar:geocoding_dem")
+        if "insar:geocoding_dem" in self.properties:
+            return cast("str | None", self.properties["insar:geocoding_dem"])
+        return cast("str | None", self._get_property("insar:geocoding_dem", object))
+
+    @geocoding_dem.setter
+    def geocoding_dem(self, value: str | None) -> None:
+        self._check_field("insar:geocoding_dem")
+        self._set_property("insar:geocoding_dem", _encode(value))
+
+    @property
+    def height_of_ambiguity(self) -> float | None:
+        "insar:height_of_ambiguity"
+        self._check_field("insar:height_of_ambiguity")
+        if "insar:height_of_ambiguity" in self.properties:
+            return cast("float | None", self.properties["insar:height_of_ambiguity"])
+        return cast("float | None", self._get_property("insar:height_of_ambiguity", object))
+
+    @height_of_ambiguity.setter
+    def height_of_ambiguity(self, value: float | None) -> None:
+        self._check_field("insar:height_of_ambiguity")
+        self._set_property("insar:height_of_ambiguity", _encode(value))
+
+    @property
+    def perpendicular_baseline(self) -> float | None:
+        "insar:perpendicular_baseline"
+        self._check_field("insar:perpendicular_baseline")
+        if "insar:perpendicular_baseline" in self.properties:
+            return cast("float | None", self.properties["insar:perpendicular_baseline"])
+        return cast("float | None", self._get_property("insar:perpendicular_baseline", object))
+
+    @perpendicular_baseline.setter
+    def perpendicular_baseline(self, value: float | None) -> None:
+        self._check_field("insar:perpendicular_baseline")
+        self._set_property("insar:perpendicular_baseline", _encode(value))
+
+    @property
+    def processing_dem(self) -> str | None:
+        "insar:processing_dem"
+        self._check_field("insar:processing_dem")
+        if "insar:processing_dem" in self.properties:
+            return cast("str | None", self.properties["insar:processing_dem"])
+        return cast("str | None", self._get_property("insar:processing_dem", object))
+
+    @processing_dem.setter
+    def processing_dem(self, value: str | None) -> None:
+        self._check_field("insar:processing_dem")
+        self._set_property("insar:processing_dem", _encode(value))
+
+    @property
+    def reference_datetime(self) -> str | None:
+        "insar:reference_datetime"
+        self._check_field("insar:reference_datetime")
+        if "insar:reference_datetime" in self.properties:
+            return cast("str | None", self.properties["insar:reference_datetime"])
+        return cast("str | None", self._get_property("insar:reference_datetime", object))
+
+    @reference_datetime.setter
+    def reference_datetime(self, value: str | None) -> None:
+        self._check_field("insar:reference_datetime")
+        self._set_property("insar:reference_datetime", _encode(value))
+
+    @property
+    def secondary_datetime(self) -> str | None:
+        "insar:secondary_datetime"
+        self._check_field("insar:secondary_datetime")
+        if "insar:secondary_datetime" in self.properties:
+            return cast("str | None", self.properties["insar:secondary_datetime"])
+        return cast("str | None", self._get_property("insar:secondary_datetime", object))
+
+    @secondary_datetime.setter
+    def secondary_datetime(self, value: str | None) -> None:
+        self._check_field("insar:secondary_datetime")
+        self._set_property("insar:secondary_datetime", _encode(value))
+
+    @property
+    def super_reference_datetime(self) -> str | None:
+        "insar:super_reference_datetime"
+        self._check_field("insar:super_reference_datetime")
+        if "insar:super_reference_datetime" in self.properties:
+            return cast("str | None", self.properties["insar:super_reference_datetime"])
+        return cast("str | None", self._get_property("insar:super_reference_datetime", object))
+
+    @super_reference_datetime.setter
+    def super_reference_datetime(self, value: str | None) -> None:
+        self._check_field("insar:super_reference_datetime")
+        self._set_property("insar:super_reference_datetime", _encode(value))
+
+    @property
+    def temporal_baseline(self) -> float | None:
+        "insar:temporal_baseline"
+        self._check_field("insar:temporal_baseline")
+        if "insar:temporal_baseline" in self.properties:
+            return cast("float | None", self.properties["insar:temporal_baseline"])
+        return cast("float | None", self._get_property("insar:temporal_baseline", object))
+
+    @temporal_baseline.setter
+    def temporal_baseline(self, value: float | None) -> None:
+        self._check_field("insar:temporal_baseline")
+        self._set_property("insar:temporal_baseline", _encode(value))
 
     @classmethod
     def summaries(
         cls, obj: pystac.Collection, add_if_missing: bool = False
-    ) -> SummariesInsarExtension:
-        """
-        Return the InSAR summaries helper for a collection.
-        """
+    ) -> SummariesInterferometryExtension:
+        """Wrap schema-declared Collection summaries and optionally register the extension."""
+        if not isinstance(obj, pystac.Collection):
+            raise pystac.ExtensionTypeError("Summaries require a Collection")
         cls.ensure_has_extension(obj, add_if_missing)
-        return SummariesInsarExtension(obj)
+        return SummariesInterferometryExtension(obj)
 
-    def apply(
-        self,
-        *,
-        perpendicular_baseline: float | int | None = None,
-        temporal_baseline: float | int | None = None,
-        height_of_ambiguity: float | int | None = None,
-        reference_datetime: datetime | None = None,
-        secondary_datetime: datetime | None = None,
-        processing_dem: str | None = None,
-        geocoding_dem: str | None = None,
-    ) -> None:
-        """
-        Sets the properties for the InSAR extension.
 
-        Args:
-            perpendicular_baseline: The perpendicular baseline in meters.
-            temporal_baseline: The temporal baseline in days.
-            height_of_ambiguity: The height of ambiguity in meters.
-            reference_datetime: The reference acquisition datetime.
-            secondary_datetime: The secondary acquisition datetime.
-            processing_dem: The DEM used during interferogram processing.
-            geocoding_dem: The DEM used during geocoding.
-        """
-        self.perpendicular_baseline = perpendicular_baseline
-        self.temporal_baseline = temporal_baseline
-        self.height_of_ambiguity = height_of_ambiguity
-        self.reference_datetime = reference_datetime
-        self.secondary_datetime = secondary_datetime
-        self.processing_dem = processing_dem
-        self.geocoding_dem = geocoding_dem
+class SummariesInterferometryExtension(SummariesExtension):
+    """Collection summaries; ranges, lists and JSON Schema objects are preserved."""
 
     @property
-    def perpendicular_baseline(self) -> float | None:
-        """
-        Gets or sets the perpendicular baseline in meters.
-
-        Returns:
-            The perpendicular baseline in meters, or None if not set.
-        """
-        return self._get_property(PERP_BASELINE_PROP, float)
-
-    @perpendicular_baseline.setter
-    def perpendicular_baseline(self, v: float | int | None) -> None:
-        """
-        Sets the perpendicular baseline in meters.
-
-        Args:
-            v: The perpendicular baseline in meters, or None to remove the property.
-        """
-        self._set_property(
-            PERP_BASELINE_PROP,
-            _validated_number(v, PERP_BASELINE_PROP),
-            pop_if_none=True,
-        )
-
-    @property
-    def temporal_baseline(self) -> float | None:
-        """
-        Gets or sets the temporal baseline in days.
-        """
-        return self._get_property(TEMP_BASELINE_PROP, float)
-
-    @temporal_baseline.setter
-    def temporal_baseline(self, v: float | int | None) -> None:
-        """
-        Sets the temporal baseline in days.
-
-        Args:
-            v: The temporal baseline in days, or None to remove the property.
-        """
-        self._set_property(
-            TEMP_BASELINE_PROP,
-            _validated_number(v, TEMP_BASELINE_PROP),
-            pop_if_none=True,
-        )
-
-    @property
-    def height_of_ambiguity(self) -> float | None:
-        """
-        Gets or sets the height of ambiguity in meters.
-        """
-        return self._get_property(HOA_PROP, float)
-
-    @height_of_ambiguity.setter
-    def height_of_ambiguity(self, v: float | int | None) -> None:
-        """
-        Sets the height of ambiguity in meters.
-
-        Args:
-            v: The height of ambiguity in meters, or None to remove the property.
-        """
-        self._set_property(
-            HOA_PROP,
-            _validated_number(v, HOA_PROP),
-            pop_if_none=True,
-        )
-
-    @property
-    def reference_datetime(self) -> datetime | None:
-        """
-        Gets or sets the reference acquisition datetime.
-        """
-        return map_opt(str_to_datetime, self._get_property(REF_DT_PROP, str))
-
-    @reference_datetime.setter
-    def reference_datetime(self, v: datetime | None) -> None:
-        """
-        Sets the reference acquisition datetime.
-        """
-        self._set_property(REF_DT_PROP, map_opt(datetime_to_str, v), pop_if_none=True)
-
-    @property
-    def secondary_datetime(self) -> datetime | None:
-        """
-        Gets or sets the secondary acquisition datetime.
-        """
-        return map_opt(str_to_datetime, self._get_property(SEC_DT_PROP, str))
-
-    @secondary_datetime.setter
-    def secondary_datetime(self, v: datetime | None) -> None:
-        """
-        Sets the secondary acquisition datetime.
-        """
-        self._set_property(SEC_DT_PROP, map_opt(datetime_to_str, v), pop_if_none=True)
-
-    @property
-    def processing_dem(self) -> str | None:
-        """
-        Gets or sets the processing DEM.
-        """
-        return self._get_property(PROC_DEM_PROP, str)
-
-    @processing_dem.setter
-    def processing_dem(self, v: str | None) -> None:
-        """
-        Sets the processing DEM.
-
-        Args:
-            v: The processing DEM, or None to remove the property.
-        """
-        self._set_property(
-            PROC_DEM_PROP,
-            _validated_str(v, PROC_DEM_PROP),
-            pop_if_none=True,
-        )
-
-    @property
-    def geocoding_dem(self) -> str | None:
-        """
-        Gets or sets the geocoding DEM.
-        """
-        return self._get_property(GEOC_DEM_PROP, str)
+    def geocoding_dem(self) -> list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None:
+        value = self.summaries.to_dict().get("insar:geocoding_dem")
+        if isinstance(value, dict) and "minimum" in value and "maximum" in value:
+            return self.summaries.get_range("insar:geocoding_dem")
+        return value
 
     @geocoding_dem.setter
-    def geocoding_dem(self, v: str | None) -> None:
-        """
-        Sets the geocoding DEM.
-
-        Args:
-            v: The geocoding DEM, or None to remove the property.
-        """
-        self._set_property(
-            GEOC_DEM_PROP,
-            _validated_str(v, GEOC_DEM_PROP),
-            pop_if_none=True,
-        )
-
-
-class ItemInsarExtension(InsarExtension[pystac.Item]):
-    item: pystac.Item
-    properties: dict[str, Any]
-
-    def __init__(self, item: pystac.Item):
-        self.item = item
-        self.properties = item.properties
-
-    def __repr__(self) -> str:
-        return f"<ItemInsarExtension Item id={self.item.id}>"
-
-
-class AssetInsarExtension(InsarExtension[pystac.Asset]):
-    asset_href: str
-    properties: dict[str, Any]
-
-    def __init__(self, asset: pystac.Asset):
-        self.asset_href = asset.href
-        self.properties = asset.extra_fields
-
-    def __repr__(self) -> str:
-        return f"<AssetInsarExtension Asset href={self.asset_href}>"
-
-
-class ItemAssetsInsarExtension(InsarExtension[pystac.ItemAssetDefinition]):
-    asset_defn: pystac.ItemAssetDefinition
-    properties: dict[str, Any]
-
-    def __init__(self, item_asset: pystac.ItemAssetDefinition):
-        self.asset_defn = item_asset
-        self.properties = item_asset.properties
-
-    def __repr__(self) -> str:
-        return "<ItemAssetsInsarExtension ItemAssetDefinition>"
-
-
-class SummariesInsarExtension(SummariesExtension):
-    def _get_singleton_list_value(self, key: str) -> Any | None:
-        lst = self.summaries.get_list(key)
-        if lst is None:
-            return None
-        if len(lst) == 0:
-            return None
-        return lst[0]
-
-    def _set_singleton_list_value(self, key: str, value: Any | None) -> None:
-        if value is None:
-            self.summaries.remove(key)
-            return
-        self.summaries.add(key, [value])
-
-    def apply(
-        self,
-        *,
-        reference_datetime: datetime | None = None,
-        processing_dem: str | None = None,
-        geocoding_dem: str | None = None,
+    def geocoding_dem(
+        self, value: list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None
     ) -> None:
-        self.reference_datetime = reference_datetime
-        self.processing_dem = processing_dem
-        self.geocoding_dem = geocoding_dem
+        self.summaries.remove("insar:geocoding_dem")
+        self._set_summary("insar:geocoding_dem", value)
 
     @property
-    def reference_datetime(self) -> datetime | None:
-        raw = self._get_singleton_list_value(REF_DT_PROP)
-        if raw is None:
-            return None
-        if isinstance(raw, str):
-            return str_to_datetime(raw)
-        raise ValueError(
-            f"Invalid {REF_DT_PROP} summary: expected RFC3339 string in list, "
-            f"got {type(raw).__name__}"
-        )
-
-    @reference_datetime.setter
-    def reference_datetime(self, v: datetime | None) -> None:
-        self._set_singleton_list_value(REF_DT_PROP, map_opt(datetime_to_str, v))
-
-    @property
-    def processing_dem(self) -> str | None:
-        raw = self._get_singleton_list_value(PROC_DEM_PROP)
-        if raw is None:
-            return None
-        if isinstance(raw, str):
-            return raw
-        raise ValueError(
-            f"Invalid {PROC_DEM_PROP} summary: expected string in list, got {type(raw).__name__}"
-        )
+    def processing_dem(self) -> list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None:
+        value = self.summaries.to_dict().get("insar:processing_dem")
+        if isinstance(value, dict) and "minimum" in value and "maximum" in value:
+            return self.summaries.get_range("insar:processing_dem")
+        return value
 
     @processing_dem.setter
-    def processing_dem(self, v: str | None) -> None:
-        self._set_singleton_list_value(PROC_DEM_PROP, _validated_str(v, PROC_DEM_PROP))
+    def processing_dem(
+        self, value: list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None
+    ) -> None:
+        self.summaries.remove("insar:processing_dem")
+        self._set_summary("insar:processing_dem", value)
 
     @property
-    def geocoding_dem(self) -> str | None:
-        raw = self._get_singleton_list_value(GEOC_DEM_PROP)
-        if raw is None:
-            return None
-        if isinstance(raw, str):
-            return raw
-        raise ValueError(
-            f"Invalid {GEOC_DEM_PROP} summary: expected string in list, got {type(raw).__name__}"
-        )
+    def reference_datetime(self) -> list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None:
+        value = self.summaries.to_dict().get("insar:reference_datetime")
+        if isinstance(value, dict) and "minimum" in value and "maximum" in value:
+            return self.summaries.get_range("insar:reference_datetime")
+        return value
 
-    @geocoding_dem.setter
-    def geocoding_dem(self, v: str | None) -> None:
-        self._set_singleton_list_value(GEOC_DEM_PROP, _validated_str(v, GEOC_DEM_PROP))
+    @reference_datetime.setter
+    def reference_datetime(
+        self, value: list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None
+    ) -> None:
+        self.summaries.remove("insar:reference_datetime")
+        self._set_summary("insar:reference_datetime", value)
 
+    @property
+    def super_reference_datetime(
+        self,
+    ) -> list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None:
+        value = self.summaries.to_dict().get("insar:super_reference_datetime")
+        if isinstance(value, dict) and "minimum" in value and "maximum" in value:
+            return self.summaries.get_range("insar:super_reference_datetime")
+        return value
 
-class InsarExtensionHooks(ExtensionHooks):
-    """Register InSAR schema identifiers and supported STAC object types."""
-
-    schema_uri: str = SCHEMA_URI
-    prev_extension_ids: ClassVar[set[str]] = {"insar"}
-    stac_object_types: ClassVar[set[pystac.STACObjectType]] = {
-        pystac.STACObjectType.COLLECTION,
-        pystac.STACObjectType.ITEM,
-    }
-
-
-INSAR_EXTENSION_HOOKS: ExtensionHooks = InsarExtensionHooks()
+    @super_reference_datetime.setter
+    def super_reference_datetime(
+        self, value: list[Any] | pystac.RangeSummary[Any] | dict[str, Any] | None
+    ) -> None:
+        self.summaries.remove("insar:super_reference_datetime")
+        self._set_summary("insar:super_reference_datetime", value)
