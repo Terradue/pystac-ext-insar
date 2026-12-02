@@ -23,7 +23,7 @@ limitations under the License.
 
 `pystac-ext-insar` reads and writes interferometric synthetic aperture radar (InSAR) metadata on PySTAC objects using the `insar:` prefix. Import the API from `pystac.extensions.insar`.
 
-The implementation declares the schema identifier `https://stac-extensions.github.io/insar/v1.0.0/schema.json`. The Python distribution version is independent of the extension specification version.
+The implementation declares the schema identifier `https://stac-extensions.github.io/insar/v1.1.0/schema.json`. The Python distribution version is independent of the extension specification version.
 
 ```bash
 python -m pip install pystac-ext-insar

@@ -13,7 +13,7 @@
 # limitations under the License.
 
 site_name: InSAR PySTAC extension
-site_description: Read and write STAC InSAR v1.0.0 metadata with PySTAC.
+site_description: Read and write STAC InSAR v1.1.0 metadata with PySTAC.
 site_url: https://terradue.github.io/pystac-ext-insar/
 repo_url: https://github.com/Terradue/pystac-ext-insar
 repo_name: pystac-ext-insar
@@ -41,11 +41,6 @@ nav:
 
 theme:
   name: readthedocs
-  features:
-    - navigation.sections
-    - navigation.indexes
-    - content.code.copy
-    - search.suggest
 
 plugins:
   - search

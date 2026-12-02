@@ -18,11 +18,11 @@ limitations under the License.
 
 ## Install the library
 
-The package declares Python 3.10 or later and PySTAC `>=1,<2`. The test matrix covers Python 3.10–3.14.
+The package declares Python 3.11 or later and PySTAC `>=1,<2`. The test matrix covers Python 3.11–3.15.
 
 ```bash
 python -m pip install pystac-ext-insar
-python -c "from pystac.extensions.insar import InsarExtension; print(InsarExtension.get_schema_uri())"
+python -c "from pystac.extensions.insar import InterferometryExtension; print(InterferometryExtension.get_schema_uri())"
 ```
 
 ## Install from a checkout
@@ -55,7 +55,8 @@ mkdocs build --strict
 With Hatch installed, run these commands from the checkout:
 
 ```bash
-hatch run dev:check
+hatch run dev:format-check
+hatch run dev:lint-check
 hatch run dev:typecheck
 hatch run dev:security
 hatch run test:test

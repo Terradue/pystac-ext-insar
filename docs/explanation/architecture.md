@@ -20,24 +20,26 @@ limitations under the License.
 
 The distribution is named `pystac-ext-insar`, while the import path is `pystac.extensions.insar`. The wheel excludes the shared `pystac.extensions` initializer owned by PySTAC.
 
-`InsarExtension.ext()` selects a wrapper for an Item, Asset, or ItemAssetDefinition. These wrappers write directly into the wrapped object's dictionaries, so serialization uses PySTAC's normal `to_dict()` method. The package stores metadata; it does not generate interferograms, calculate baselines, or retrieve DEMs.
+`InterferometryExtension.ext()` returns one generic wrapper for an Item, Asset, or ItemAssetDefinition. It writes directly into the wrapped object's dictionaries, so serialization uses PySTAC's normal `to_dict()` method. The package stores metadata; it does not generate interferograms, calculate baselines, or retrieve DEMs. Collections, Catalogs, and Links are not accepted by `ext()`.
 
-Asset wrappers use only the asset's extra fields and do not fall back to Item properties. Extension membership for assets and item asset definitions is managed through their owner.
+Asset wrappers write local extra fields and fall back to owning Item properties on reads when a local field is absent. An explicit local null masks the Item value. Extension membership for assets and item asset definitions is managed through their owner. Collection assets and item asset definitions do not have the Item-property fallback.
 
 ## Collection summaries
 
-Collections use `InsarExtension.summaries()`. The current helper supports reference datetime and the two DEM properties as single-element lists. It does not compute summaries from Items. Reading a multi-element list returns only the first value; writing through the helper replaces the list. Use PySTAC's Collection summary APIs directly when you need other summary shapes or fields.
+Collections use `InterferometryExtension.summaries()`, which returns `SummariesInterferometryExtension`. It supports reference datetime, super-reference datetime, and the two DEM properties. It preserves complete lists, ranges, and JSON Schema dictionaries instead of reducing summaries to a single value. Setters replace a summary and `None` removes it. The helper does not compute summaries from Items.
 
 ## Validation boundaries
 
-Numeric setters reject booleans and nonnumeric values. DEM setters check string types. They do not validate numeric ranges, DEM availability, or relationships among acquisition dates and baselines. Type annotations guide callers but do not enforce every constraint at runtime. Reading an existing document does not revalidate its properties through the setters.
+The wrapper checks extension registration and supported targets. Setters preserve supplied values without validating their types, formats, ranges, or relationships. Extension datetime values remain strings; numeric values are not coerced. Type annotations guide callers but do not enforce constraints at runtime.
 
-`apply()` mutates fields sequentially. If a later setter fails, earlier assignments remain. It also clears fields whose values are omitted. Validate inputs first if your application requires an all-or-nothing update.
+`apply()` checks all supplied field names and target applicability before mutation, then updates only those fields. Unknown names are rejected without changing existing fields. This is not value validation or a general transaction mechanism. `clear()` removes a field, while `set_null()` writes explicit JSON null regardless of whether the schema permits it.
 
-For full STAC and extension validation, install PySTAC's validation extra with `python -m pip install "pystac[validation]"` and call `item.validate()`. Validation may retrieve remote schemas, so the referenced schema URLs must be accessible or supplied through an application-configured validator. Neither `apply()` nor `to_dict()` performs JSON Schema validation.
+For full STAC and extension validation, install PySTAC's validation extra with `python -m pip install "pystac[validation]"` and call `item.validate()` or `collection.validate()` on the owning object. Validation may retrieve remote schemas, so the referenced schema URLs must be accessible or supplied through an application-configured validator. Neither `apply()` nor `to_dict()` performs JSON Schema validation.
 
-The [field reference](../reference/fields.md) describes the current wrapper's checks and supported summaries.
+The [field reference](../reference/fields.md) describes the supported fields and summaries.
 
-## Migration hooks
+## Schema version and migration
 
-`INSAR_EXTENSION_HOOKS` declares the schema identifier, the legacy identifier `insar`, and Item/Collection object types. The module exposes this hook object but does not automatically register it with PySTAC.
+The implementation declares `https://stac-extensions.github.io/insar/v1.1.0/schema.json`. `has_extension()` checks this exact URI. A legacy `insar` identifier or a v1.0.0 URI does not satisfy that check. `add_if_missing=True` registers the current URI but does not migrate existing metadata or remove older URIs.
+
+The current module exposes `InterferometryExtension` and `SummariesInterferometryExtension`. The earlier `InsarExtension`, target-specific wrapper classes, and migration hook objects are no longer exported. When updating callers, use the new class names, pass datetime strings, rely on partial `apply()` updates, and assign complete summary values through individual summary properties.

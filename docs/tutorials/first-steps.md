@@ -22,7 +22,7 @@ limitations under the License.
 from datetime import datetime, timezone
 
 import pystac
-from pystac.extensions.insar import InsarExtension
+from pystac.extensions.insar import InterferometryExtension
 
 reference_datetime = datetime(2023, 2, 1, tzinfo=timezone.utc)
 secondary_datetime = datetime(2023, 2, 13, tzinfo=timezone.utc)
@@ -33,30 +33,32 @@ item = pystac.Item(
     datetime=secondary_datetime,
     properties={"title": "Synthetic InSAR example"},
 )
-insar = InsarExtension.ext(item, add_if_missing=True)
+insar = InterferometryExtension.ext(item, add_if_missing=True)
 insar.apply(
     perpendicular_baseline=123.4,
     temporal_baseline=12,
     height_of_ambiguity=42,
-    reference_datetime=reference_datetime,
-    secondary_datetime=secondary_datetime,
+    reference_datetime="2023-02-01T00:00:00Z",
+    secondary_datetime="2023-02-13T00:00:00Z",
+    super_reference_datetime="2023-02-01T00:00:00Z",
+    atmospheric_correction="ERA5",
     processing_dem="COP-DEM GLO-30",
     geocoding_dem="COP-DEM GLO-30",
 )
 
 serialized = item.to_dict()
-assert InsarExtension.get_schema_uri() in serialized["stac_extensions"]
-assert serialized["properties"]["insar:temporal_baseline"] == 12.0
+assert InterferometryExtension.get_schema_uri() in serialized["stac_extensions"]
+assert serialized["properties"]["insar:temporal_baseline"] == 12
 assert serialized["properties"]["insar:reference_datetime"] == "2023-02-01T00:00:00Z"
 
 restored_item = pystac.Item.from_dict(serialized)
-restored = InsarExtension.ext(restored_item)
-assert restored.reference_datetime == reference_datetime
-assert restored.secondary_datetime == secondary_datetime
+restored = InterferometryExtension.ext(restored_item)
+assert restored.reference_datetime == "2023-02-01T00:00:00Z"
+assert restored.secondary_datetime == "2023-02-13T00:00:00Z"
 assert restored.processing_dem == insar.processing_dem
 ```
 
-The numeric setters store floats. Datetime setters serialize Python datetimes to strings; getters convert them back to datetimes. Use timezone-aware datetimes to make acquisition times explicit.
+Extension setters preserve the supplied JSON values: numbers are not coerced to floats, and acquisition datetimes are strings on both write and read. Supply RFC 3339 strings with an explicit timezone for extension datetime fields. The core Item `datetime` and Collection temporal extent still use Python `datetime` objects.
 
 This example uses the secondary acquisition as the core Item `datetime`. The wrapper does not choose the core timestamp or calculate a temporal baseline from acquisition dates; callers supply those values.
 
