@@ -23,9 +23,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.1.0] - 2026-12-02
+
 ### Added
 
 ### Changed
+
+- Updated the MkDocs documentation for the current `InterferometryExtension` API
+  and InSAR v1.1.0 schema, including all nine fields, partial updates, explicit
+  nulls, asset inheritance, and Collection summaries.
+- Refreshed documentation examples, Python support requirements, and API
+  references, and removed unused MkDocs theme settings.
 
 ### Deprecated
 
@@ -43,5 +51,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Initial project release.
 
-[Unreleased]: https://github.com/Terradue/pystac-ext-insar/compare/1.0.0...HEAD
+[Unreleased]: https://github.com/Terradue/pystac-ext-insar/compare/1.1.0...HEAD
+[1.1.0]: https://github.com/Terradue/pystac-ext-insar/compare/1.0.0...1.1.0
 [1.0.0]: https://github.com/Terradue/pystac-ext-insar/releases/tag/1.0.0
