@@ -16,36 +16,47 @@ limitations under the License.
 
 # InSAR fields
 
-The following properties are exposed by `InsarExtension` for Items, Assets, and item asset definitions. Values are stored in Item `properties`, Asset `extra_fields`, or the item asset definition's `properties` dictionary.
+`InterferometryExtension` exposes all nine fields below for Items, Assets, and item asset definitions. Values are stored in Item `properties`, Asset `extra_fields`, or the item asset definition's `properties` dictionary.
 
-| STAC field | Python property | Meaning and setter behavior |
+| STAC field | Python property | Value and meaning |
 | --- | --- | --- |
-| `insar:perpendicular_baseline` | `perpendicular_baseline` | Perpendicular baseline in meters; accepts integers and floats and stores a float. |
-| `insar:temporal_baseline` | `temporal_baseline` | Temporal baseline in days; accepts integers and floats and stores a float. |
-| `insar:height_of_ambiguity` | `height_of_ambiguity` | Height of ambiguity in meters; accepts integers and floats and stores a float. |
-| `insar:reference_datetime` | `reference_datetime` | Reference acquisition datetime; accepts a Python `datetime` and stores a string. |
-| `insar:secondary_datetime` | `secondary_datetime` | Secondary acquisition datetime; accepts a Python `datetime` and stores a string. |
-| `insar:processing_dem` | `processing_dem` | DEM used during interferogram processing; accepts a string. |
-| `insar:geocoding_dem` | `geocoding_dem` | DEM used during geocoding; accepts a string. |
+| `insar:perpendicular_baseline` | `perpendicular_baseline` | Number: perpendicular baseline in meters. |
+| `insar:temporal_baseline` | `temporal_baseline` | Number: temporal baseline in days. |
+| `insar:height_of_ambiguity` | `height_of_ambiguity` | Number: height of ambiguity in meters. |
+| `insar:reference_datetime` | `reference_datetime` | String: reference acquisition datetime. |
+| `insar:secondary_datetime` | `secondary_datetime` | String: secondary acquisition datetime. |
+| `insar:super_reference_datetime` | `super_reference_datetime` | String: super-reference acquisition datetime. |
+| `insar:atmospheric_correction` | `atmospheric_correction` | String describing the atmospheric correction. |
+| `insar:processing_dem` | `processing_dem` | String identifying the DEM used during interferogram processing. |
+| `insar:geocoding_dem` | `geocoding_dem` | String identifying the DEM used during geocoding. |
 
-Every getter can return `None` for an absent field. Every setter accepts `None` to remove its field. `apply()` defaults all arguments to `None`, so omitted values are removed rather than preserved.
+Numeric properties are annotated as `float | None`; string properties as `str | None`. Setters preserve values without numeric coercion or datetime conversion. Supply extension datetimes as RFC 3339 strings, not Python `datetime` objects.
+
+## Updates, removal, and nulls
+
+Every getter can return `None` for an absent field or explicit null. Asset getters fall back to owning Item properties when a local field is absent. A local null prevents that fallback.
+
+Every setter accepts `None` to remove its local field. `clear("processing_dem")` also removes the local field; `set_null("processing_dem")` writes JSON null. These methods take Python property names and raise `KeyError` for unknown names.
+
+`apply(**values)` updates only supplied properties. Unknown names raise `TypeError` and unsupported field targets raise `pystac.ExtensionTypeError`, both before any supplied field is changed. Omitted values remain untouched; explicitly supplied `None` removes a field.
 
 ## Runtime checks
 
-Numeric setters reject booleans and nonnumeric values with `ValueError`. They do not enforce ranges, finiteness, or consistency with acquisition dates. DEM setters reject non-string values with `ValueError`; they do not check whether a DEM identifier exists or a URL is reachable, and they accept empty strings.
+The wrapper checks extension membership, supported object types, and field applicability. Setters do not enforce value types, numeric ranges, datetime formats, or relationships among acquisitions. Type annotations describe the intended interface but are not runtime validators. Reading existing metadata does not validate it either.
 
-Datetime getters parse stored strings using PySTAC's datetime utilities. Use timezone-aware Python datetimes when writing acquisition times. Reading existing metadata does not run the setter checks again.
+Use validation on the owning STAC object to enforce schema constraints, including whether a field permits null. Neither `apply()` nor serialization validates the schema. See [validation boundaries](../explanation/architecture.md#validation-boundaries).
 
 ## Collection summaries
 
-`InsarExtension.summaries(collection)` exposes these properties:
+`InterferometryExtension.summaries(collection)` exposes four properties:
 
-| Python property | Stored summary |
+| Python property | Summarized values |
 | --- | --- |
-| `reference_datetime` | Single-element list containing a datetime string. |
-| `processing_dem` | Single-element list containing a DEM string. |
-| `geocoding_dem` | Single-element list containing a DEM string. |
+| `reference_datetime` | Reference acquisition datetime strings. |
+| `super_reference_datetime` | Super-reference acquisition datetime strings. |
+| `processing_dem` | Processing DEM identifiers. |
+| `geocoding_dem` | Geocoding DEM identifiers. |
 
-Summary getters return the first element, or `None` when no list is available or the list is empty. Reference datetimes are parsed to Python datetimes. A non-string first element raises `ValueError`, except that a first element of `None` is returned as `None`.
+The wrapper accepts and preserves lists, `pystac.RangeSummary` values, and JSON Schema dictionaries. Getters return the whole summary, or `None` when absent; dictionaries containing both `minimum` and `maximum` are returned as `RangeSummary` objects. Datetime strings are not parsed. An empty list remains an empty list.
 
-Setters replace the entire list with a single-element list. Assigning `None` removes the summary. The helper does not expose baseline, height-of-ambiguity, or secondary-datetime summaries, and does not aggregate Item values automatically.
+Setters replace the entire previous summary; assigning `None` removes it. These storage types do not guarantee schema validity for every field: validate the Collection to check the chosen representation. The helper does not aggregate Items automatically or expose summaries for the other five InSAR fields. It has no bulk `apply()` method.

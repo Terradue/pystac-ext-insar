@@ -16,18 +16,13 @@ limitations under the License.
 
 # Python API
 
-Import the extension from `pystac.extensions.insar`. Use `InsarExtension.ext()` for Items, Assets, and item asset definitions, and `InsarExtension.summaries()` for Collections.
+Import the extension from `pystac.extensions.insar`. Use `InterferometryExtension.ext()` for Items, Assets, and item asset definitions, and `InterferometryExtension.summaries()` for Collections.
 
 ::: pystac.extensions.insar
     options:
       members:
-        - InsarExtension
-        - SummariesInsarExtension
-        - ItemInsarExtension
-        - AssetInsarExtension
-        - ItemAssetsInsarExtension
-        - InsarExtensionHooks
-        - INSAR_EXTENSION_HOOKS
+        - InterferometryExtension
+        - SummariesInterferometryExtension
         - SCHEMA_URI
       inherited_members: false
       show_root_heading: true

@@ -16,9 +16,14 @@ limitations under the License.
 
 # InSAR PySTAC extension
 
+!!! important "Python version support"
+
+    Starting with version 1.1.0, Python 3.10 support has been removed because it has
+    reached end of life (EOL). Python 3.15 is now supported.
+
 `pystac-ext-insar` reads and writes interferometric synthetic aperture radar (InSAR) metadata on PySTAC objects using the `insar:` prefix. Import the API from `pystac.extensions.insar`.
 
-The implementation declares the schema identifier `https://stac-extensions.github.io/insar/v1.0.0/schema.json`. The Python distribution version is independent of the extension specification version.
+The implementation declares the schema identifier `https://stac-extensions.github.io/insar/v1.1.0/schema.json`. The Python distribution version is independent of the extension specification version.
 
 ```bash
 python -m pip install pystac-ext-insar
